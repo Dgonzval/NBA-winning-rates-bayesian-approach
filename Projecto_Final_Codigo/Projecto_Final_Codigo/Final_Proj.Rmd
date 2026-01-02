@@ -1,0 +1,591 @@
+---
+title: "Final Project"
+author: "Alessandra Pescina, Daniel Gonźalez Vallejo"
+date: "2023-05-25"
+output: html_document
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Setting a seed for all the chunks
+
+```{r}
+set.seed(1234)
+```
+
+## Preprocessing
+
+```{r}
+library(readr)
+library(dplyr)
+library(rstan)
+library(data.table)
+library(caret)
+library(brms)
+library(broom)
+```
+
+Choosing train and test set and defining IdGame
+
+```{r}
+options(mc.cores = parallel::detectCores())
+
+#loading data
+my_data <- read_csv("my_data.csv")
+my_test<-read_csv("test.csv")
+my_test<-my_test[,-1]
+length(unique(my_data$idGame))
+length(unique(my_test$idGame))
+#choose a subset on which we will work
+train<-my_data[1:5344,]
+train$time_rem<-scale(train$time_rem) #scaling time
+test<-my_test[1:5237,]
+test$time_rem<-scale(test$time_rem)
+
+J<-length(unique(train$idGame)) #we are observing 11 matches
+#summary(train)
+
+J2<-length(unique(test$idGame)) #we are observing 11 matches
+#summary(test)
+
+
+
+train$idGame[train$idGame=="4c06f6af-980b-41b3-85c3-5975d8e03956"]<-1
+train$idGame[train$idGame=="3594f3a2-86b8-4337-83d3-269c078c7f1f"]<-2
+train$idGame[train$idGame=="35a15ba5-77f8-45f5-91a6-79bbc3fbf989"]<-3
+train$idGame[train$idGame=="b83e3709-b996-4df3-b448-af91c5566187"]<-4
+train$idGame[train$idGame=="c485ad3e-004c-4a09-8737-2665ede55be8"]<-5
+train$idGame[train$idGame=="b80e6f08-bc9e-4881-ba7f-971914218aba"]<-6
+train$idGame[train$idGame=="762d651d-4d8a-4104-a688-5bf8b6558c78"]<-7
+train$idGame[train$idGame=="191fd180-3816-4478-ac68-dd04ab1a3e3a"]<-8
+train$idGame[train$idGame=="396c14a7-4a2a-46d8-9dd0-a302e542dba3"]<-9
+train$idGame[train$idGame=="7eb342d3-d6b0-4053-ac97-7a4949020500"]<-10
+train$idGame[train$idGame=="4560400a-5143-45ef-a868-e1d261934c0e"]<-11
+
+train$idGame<-as.numeric(train$idGame)
+
+test$idGame[test$idGame=="cdd67aba-ae09-4cf4-b547-e1995579c3e5"]<-1
+test$idGame[test$idGame=="e91e387b-5056-4512-8ce9-606ca042db59"]<-2
+test$idGame[test$idGame=="ef2c700e-a342-49ee-9837-4a4fd7180154"]<-3
+test$idGame[test$idGame=="d317a8b5-4911-442f-961d-19361f4e0fe8"]<-4
+test$idGame[test$idGame=="e908ecce-c65b-43da-95e7-de1a3792a570"]<-5
+test$idGame[test$idGame=="d6074dd4-3846-498e-9e0f-69151d5560e4"]<-6
+test$idGame[test$idGame=="cb45d6cf-99c7-4462-a93b-325995d39e8e"]<-7
+test$idGame[test$idGame=="cf122c3d-f953-464f-abd1-e27c98d1ebfa"]<-8
+test$idGame[test$idGame=="ef2967ba-9a93-47f8-bfb4-f5a791603690"]<-9
+test$idGame[test$idGame=="f22cb992-fef8-4072-877e-055e4f8c2235"]<-10
+test$idGame[test$idGame=="001b86bd-1891-462f-8d0b-c373434d4f14"]<-11
+
+test$idGame<-as.numeric(test$idGame)
+
+#TRAIN in this vector we observe for each match if the home_team is winning (1) or not (0)
+results1 <- train %>% 
+  group_by(idGame) %>% 
+  summarise(results1 = first(home_win)) %>% 
+  pull(results1)
+#results1
+
+#TEST in this vector we observe for each match if the home_team is winning (1) or not (0)
+results2 <- test %>% 
+  group_by(idGame) %>% 
+  summarise(results2 = first(home_win)) %>% 
+  pull(results2)
+#results2
+
+```
+
+Selecting some interesting matches that we are gonna analyse deeply
+
+```{r}
+
+  game2<-test%>%
+    filter(idGame==2)%>%
+    arrange(home_tot_points)
+
+game8<-test%>%
+    filter(idGame==8)%>%
+    arrange(home_tot_points)
+
+game3<-test%>%
+    filter(idGame==3)%>%
+    arrange(home_tot_points)
+```
+
+## MODEL 1
+
+```{r}
+
+#choosing explanatory variables
+mat1<-train%>%
+  select(time_rem,home_tot_points,away_tot_points,home_tot_fouls,away_tot_fouls,
+         ELO_home,ELO_away)
+
+mat1<-as.matrix(mat1)
+
+# FIRST MODEL
+
+data_list <- list(
+  N = length(train$home_win),
+  y = train$home_win,
+  X = mat1
+)
+
+mod1 <- stan("Logit.stan", iter = 4000, chains = 4,
+            data = data_list, seed = 1)
+
+save.image("Model1.RData")
+```
+
+Analysis
+
+```{r}
+library(bayesplot)
+print(mod1)
+plot(mod1)
+traceplot(mod1)
+
+posterior1<-as.data.frame(mod1)
+posterior1<-posterior1[,-8]
+
+plot_title <- ggtitle("coefficents mod1", "80% confidence interval")
+mcmc_areas(posterior1, 
+           pars = c("beta[1]", "beta[2]", "beta[3]", "beta[4]", "beta[5]", "beta[6]", "beta[7]"), 
+           prob = 0.8) + plot_title
+
+
+```
+
+Predictions
+
+```{r}
+mat_test1<-test %>%
+  select(time_rem,home_tot_points,away_tot_points,home_tot_fouls,away_tot_fouls,
+         ELO_home,ELO_away)
+mat_test1<-as.matrix(mat_test1)
+
+
+#Calculate Beta means
+posterior_means1<-colMeans(posterior1)
+
+# Calculate the predicted probability of y for each new data point
+#we re using the train set
+predicted_probs <- plogis((mat_test1) %*% (posterior_means1))
+test$preds1<-predicted_probs
+
+#plot predictions
+par(mfrow=c(2,2))
+for (i in 1:11){
+  
+  game<-test%>%
+    filter(idGame==i)%>%
+    arrange(home_tot_points)
+  plot(game$preds1, type = "l", main = paste("Game", i), ylim=c(0,1))
+  axis(2, at = c(0, 0.5, 1), labels = c("0", "0.5", "1"))
+
+
+}
+```
+
+## MODEL 2
+
+Since the dependence on time is important but not well explained by a
+time_rem that takes different values for each match we include
+numberPeriod that indicates how the period (1 to 4) is affecting the
+probability of winning for the home team
+
+```{r}
+mat2<-train%>%
+  select(home_tot_points,away_tot_points,ELO_home,ELO_away,numberPeriod)
+mat2<-as.matrix(mat2)
+
+data_list <- list(
+  N = length(train$home_win),
+  y = train$home_win,
+  X = mat2
+)
+
+mod2 <- stan("Logit2.stan", iter = 4000, chains = 4,
+            data = data_list, seed = 1)
+save.image("Model2.RData")
+print(mod2)
+```
+
+Analysis
+
+```{r}
+
+print(mod2)
+plot(mod2)
+traceplot(mod2)
+
+posterior2<-as.data.frame(mod2)
+posterior2<-posterior2[,-6]
+
+plot_title <- ggtitle("coefficents mod2", "80% confidence interval")
+mcmc_areas(posterior2, 
+           pars = c("beta[1]", "beta[2]", "beta[3]", "beta[4]", "beta[5]"), 
+           prob = 0.8) + plot_title
+
+
+```
+
+Predictions
+
+```{r}
+mat_test2<-test %>%
+  select(home_tot_points,away_tot_points,ELO_home,ELO_away,numberPeriod)
+mat_test2<-as.matrix(mat_test2)
+
+
+#Calculate Beta means
+posterior_means2<-colMeans(posterior2)
+
+# Calculate the predicted probability of y for each new data point
+#we re using the train set
+predicted_probs2 <- plogis((mat_test2) %*% (posterior_means2))
+test$preds2<-predicted_probs2
+
+#plot predictions
+par(mfrow=c(2,2))
+for (i in 1:11){
+  
+  game<-test%>%
+    filter(idGame==i)%>%
+    arrange(home_tot_points)
+  plot(game$preds2, type = "l", main = paste("Game", i), ylim=c(0,1))
+  axis(2, at = c(0, 0.5, 1), labels = c("0", "0.5", "1"))
+
+}
+```
+
+## MODEL 3 RANDOM INTERCEPT AND SLOPE
+
+```{r}
+mat3<-train%>%
+  select(time_rem,home_tot_points,away_tot_points,ELO_home,ELO_away,numberPeriod)
+mat3<-as.matrix(mat3)
+
+data_list <- list(
+  N = length(train$home_win),
+  y = train$home_win,
+  X = mat3,
+  J=J,
+  idGame=train$idGame
+)
+
+mod3 <- stan("Logit3.stan", iter = 4000, chains = 4,
+             data = data_list, seed = 1)
+
+save.image("Model3.RData")
+
+
+```
+
+Analysis
+
+```{r}
+
+print(mod3)
+plot(mod3)
+traceplot(mod3)
+
+posterior3<-as.data.frame(mod3)
+posterior3<-posterior3[,1:31]
+
+
+```
+
+Predictions
+
+```{r}
+mat_test3<-test %>%
+  select(time_rem,home_tot_points,away_tot_points,ELO_home,ELO_away,numberPeriod)
+mat_test3<-scale(mat_test3,center=T,scale=F )
+mat_test3<-as.matrix(mat_test3)
+
+
+#Calculate Beta means
+posterior_means3<-colMeans(posterior3)
+mu_a<-posterior_means3[28]
+sigma_a<-posterior_means3[29]
+mu_1<-posterior_means3[30]
+sigma_1<-posterior_means3[31]
+
+#a[idGame[i]]+X[i,1]*beta1[idGame[i]]+X[i,2:6] * beta
+a <-rnorm( 5237 ,mu_a,sigma_a)
+beta1 <-rnorm( 5237 ,mu_1,sigma_1)
+a<-mean(a)
+beta1<-mean(beta1)
+
+# Calculate the predicted probability of y for each new data point
+
+aux<-a+mat_test3[,1]*beta1+mat_test3[,2:6]%*% posterior_means3[1:5]
+predicted_probs3 <- plogis(aux)
+test$preds3<-predicted_probs3
+
+#plot predictions
+par(mfrow=c(2,2))
+for (i in 1:11){
+  
+  game<-test%>%
+    filter(idGame==i)%>%
+    arrange(home_tot_points)
+  plot(game$preds3, type = "l", main = paste("Game", i), ylim=c(0,1))
+  axis(2, at = c(0, 0.5, 1), labels = c("0", "0.5", "1"))
+
+}
+```
+
+## MODEL 3.2 (AS 3) WITH LIBRARY BRMS
+
+In this section we are gonna verify the results obtained with our Model
+3 and take advantage of the scaling used by Brms library.
+
+```{r}
+
+#random intercept and slope
+
+formula <- home_win ~ numberPeriod + home_tot_points +
+  away_tot_points + ELO_home+ ELO_away + (1 + time_rem | idGame)
+
+# Define the priors
+#for now we only consider same hyperprior for intercept and slope
+prior1 <- set_prior("normal(0, 10)", class = "b")
+prior2 <-set_prior("normal(0, 1)", class = "sd", group = "idGame", coef="Intercept")
+prior3 <-set_prior("normal(0, 1)", class = "sd", group = "idGame", coef="time_rem")
+
+# Combine the priors
+prior <- prior1 + prior2 + prior3
+
+# Fit the model
+mod5 <- brm(formula, data = train, prior = prior,  family = bernoulli(),
+             iter = 4000, chains = 4)
+
+#predictions
+save.image("Model5.RData")
+summary(mod5)
+par(mfrow=c(3,1))
+
+
+plot(mod5$fit, pars=c("b_numberPeriod", "b_home_tot_points", "b_away_tot_points", "b_ELO_home", "b_ELO_away"))
+plot(mod5$fit, pars=c("r_idGame[1,Intercept]","r_idGame[2,Intercept]","r_idGame[3,Intercept]","r_idGame[4,Intercept]","r_idGame[5,Intercept]","r_idGame[6,Intercept]","r_idGame[7,Intercept]","r_idGame[8,Intercept]","r_idGame[9,Intercept]","r_idGame[10,Intercept]","r_idGame[11,Intercept]"))
+plot(mod5$fit, pars=c("r_idGame[1,time_rem]","r_idGame[2,time_rem]","r_idGame[3,time_rem]","r_idGame[4,time_rem]","r_idGame[5,time_rem]","r_idGame[6,time_rem]","r_idGame[7,time_rem]","r_idGame[8,time_rem]","r_idGame[9,time_rem]","r_idGame[10,time_rem]","r_idGame[11,time_rem]"))
+posterior5<-as.data.frame(mod5$fit)
+
+
+
+```
+
+Predictions
+
+```{r}
+
+mat_test3<-test %>%
+  select(time_rem,home_tot_points,away_tot_points,ELO_home,ELO_away,numberPeriod)
+mat_test3<-as.matrix(mat_test3)
+
+
+#predictions on the test set 
+# allow_new_levels = TRUE since the levels of IdGame in the test are new
+preds5<-predict(mod5,mat_test3, allow_new_levels = TRUE) 
+test$preds5<-preds5[,1]
+
+#plot predictions
+par(mfrow=c(2,2))
+for (i in 1:11){
+  
+  game<-test%>%
+    filter(idGame==i)%>%
+    arrange(home_tot_points)
+  plot(game$preds5, type = "l", main = paste("Game", i), ylim=c(0,1))
+  axis(2, at = c(0, 0.5, 1))
+
+}
+
+```
+
+Plot to compare predictions obtained through Model 2 and 3
+
+```{r}
+game<-test%>%
+    filter(idGame==3)%>%
+    arrange(home_tot_points)%>%
+mutate(hp=(home_tot_points - min(home_tot_points)) / (max(home_tot_points) - min(home_tot_points)),dif=home_tot_points-away_tot_points,scdif=(dif-min(dif))/(max(dif)-min(dif)))
+
+
+plot(game$preds5, type = "l",col="blue", ylim=c(0,1),ylab="")
+   axis(2, at = c(0.2,0.4,0.6,0.8), labels = c("0.2","0.4", "0.6", "0.8"))
+lines(game$preds2,col="red")
+legend("topright", legend = c("Win_rate3", "Win_rate2"), col = c("blue", "red"), lty = 1)
+
+game<-test%>%
+    filter(idGame==8)%>%
+    arrange(home_tot_points)%>%
+mutate(hp=(home_tot_points - min(home_tot_points)) / (max(home_tot_points) - min(home_tot_points)),dif=home_tot_points-away_tot_points,scdif=(dif-min(dif))/(max(dif)-min(dif)))
+
+
+plot(game$preds5, type = "l",col="blue", ylim=c(0,1),ylab="")
+  axis(2, at = c(0.2,0.4,0.6,0.8), labels = c("0.2","0.4", "0.6", "0.8"))
+lines(game$preds2,col="red")
+legend("topright", legend = c("Win_rate3", "Win_rate2"), col = c("blue", "red"), lty = 1)
+
+
+game<-test%>%
+    filter(idGame==2)%>%
+    arrange(home_tot_points)%>%
+mutate(hp=(home_tot_points - min(home_tot_points)) / (max(home_tot_points) - min(home_tot_points)),dif=home_tot_points-away_tot_points,scdif=(dif-min(dif))/(max(dif)-min(dif)))
+
+plot(game$preds5, type = "l",col="blue", ylim=c(0,1),ylab="")
+  axis(2, at = c(0.2,0.4,0.6,0.8), labels = c("0.2","0.4", "0.6", "0.8"))
+lines(game$preds2,col="red")
+legend("bottomright", legend = c("Win_rate3", "Win_rate2"), col = c("blue", "red"), lty = 1)
+```
+
+## MODEL 4 INTRODUCTION OF DEPENDENCY ON P-1
+
+```{r}
+
+game1<-my_data[1:490,]
+
+#pre-processing
+mat4<-test%>%
+  filter(idGame==3)%>%
+  select(time_rem,home_tot_points,away_tot_points,home_tot_fouls,away_tot_fouls,
+         ELO_home,ELO_away,home_win)
+
+
+#Create new variable
+########
+mat4$diff_points<-mat4$home_tot_points-mat4$away_tot_points
+mat4<-as.matrix(matrix4[,9])
+mat4$sc<-(mat4$diff_points - min(mat4$diff_points)) / (max(mat4$diff_points) - min(mat4$diff_points))
+#######
+
+# Model with lag
+
+data_list <- list(
+  N = length(mat4$home_win),
+  y = mat4$home_win,
+  X = mat4
+)
+
+mod4 <- stan("Logit4.stan", iter = 13000, chains = 3,
+            data = data_list, seed = 1,thin = 4)
+print(mod4)
+traceplot(mod4)
+
+game3<-matrix
+posterior4<-as.data.frame(mod4)
+posterior_p<-posterior4[,c(4:501)]
+post_mean<-(apply(posterior_p,2, mean))
+
+game3$probs<-post_mean
+game3$logis<-plogis(game3$probs)
+
+plot(game3$probs,type="l",ylim=c(0,1))
+lines((game3$sc))
+
+
+
+```
+
+## MODEL 5 Hierachical, Y is the response at t=end
+
+```{r}
+
+
+last_observation <- train %>% group_by(idGame) %>% slice(n())
+train2<-last_observation
+
+train2$diffELO=train2$ELO_home-train2$ELO_away
+train2$diffpoints=train2$home_tot_points-train2$away_tot_points
+
+#test
+test2$diffELO<-test2$ELO_home-test2$ELO_away
+test2$diffpoints<-test2$home_tot_points-test2$away_tot_points
+
+last_observation_test <- test2 %>% group_by(idGame) %>% slice(n())
+
+mat_pred_test<-last_observation_test%>%
+  select(idGame,diffpoints,diffELO,home_tot_fouls,away_tot_fouls)
+
+
+data_list <- list(
+  J= J,
+  y = results1,
+  X = cbind(train2$diffELO,train2$diffpoint)
+)
+
+mod6 <- stan("Logit4.stan", iter = 8000, chains = 4,
+            data = data_list, seed = 1)
+
+
+
+library(caret)
+print(mod6)
+posterior6<-as.data.frame(mod6)
+posterior6<-colMeans(posterior6)
+b_post <- rstan::extract(mod6, "beta")[[1]]
+sigma_p_post<-rstan::extract(mod6, "sigma_p")[[1]]
+p_post_hier <- rnorm(J, mat_pred_test%*% t(b_post), sigma_p_post)
+
+preds6<-if_else(as.vector(p_post_hier)>0.5,1,0)
+confusionMatrix(as.factor(results2),as.factor(preds))
+
+```
+
+Same with brms Let's use the whole sample
+
+```{r}
+
+#Base with unique games train
+
+last_observation <- my_data %>% group_by(idGame) %>% slice(n())
+train2_train<-last_observation
+
+train2_train$diffELO=train2_train$ELO_home-train2_train$ELO_away
+train2_train$diffpoints=train2_train$home_tot_points-train2_train$away_tot_points
+
+#test
+my_test$diffELO<-my_test$ELO_home-my_test$ELO_away
+my_test$diffpoints<-my_test$home_tot_points-my_test$away_tot_points
+
+last_observation_test <- my_test %>% group_by(idGame) %>% slice(n())
+
+mat_pred_test<-last_observation_test%>%
+  select(idGame,diffpoints,diffELO)  
+
+###########
+
+formula <- bf(
+  home_win ~ (1 + diffELO| idGame)+ diffpoints, 
+  family=  bernoulli("logit"))
+
+#train2_train$results_train<-results_train
+
+# Define the priors
+prior1 <-set_prior("normal(0, 10)", class = "sd", group = "idGame", coef="Intercept")
+prior2 <-set_prior("normal(0, 10)", class = "b", coef="diffpoints")
+prior3 <-set_prior("normal(0, 10)", class = "sd", group = "idGame", coef="diffELO")
+prior<-prior1+prior2+prior3
+# Fit the model
+
+mod6 <- brm(formula, data = train2_train, prior = prior, 
+            iter = 10000, chains = 4, control = list(adapt_delta = 0.99))
+summary(mod6)
+plot(mod6)
+
+library(caret)
+
+preds6<-predict(mod6,mat_pred_test, allow_new_levels = TRUE) 
+preds6<-preds6[,1]
+p_post_hier<-if_else(as.vector(preds6)>0.5,1,0)
+confusionMatrix(as.factor(last_observation_test$home_win),as.factor(p_post_hier))
+
+
+```
